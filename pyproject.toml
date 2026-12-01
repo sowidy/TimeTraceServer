@@ -1,0 +1,11 @@
+# Minimal ruff config for CI (see .github/workflows/ci.yml).
+# Kept deliberately small: pyflakes-style correctness (F) plus
+# pycodestyle errors (E). No style reform is intended.
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = [
+  # The repo has no line-length convention: long Chinese comments and
+  # test names run past 88 columns everywhere. Enforcing E501 would be
+  # a repo-wide reformat, not a lint gate.
+  "E501",
+]
