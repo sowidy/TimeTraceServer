@@ -41,13 +41,13 @@ def render(summary, timeline_rows, site_rows, start, end, readiness=(), site_hou
         # without this, one bad chart falls back to the plain old report.
         try:
             app_segments, _, _ = timeline_segments(
-                summary, app_intervals, site_intervals, start)
+                summary, app_intervals, site_intervals, start, site_hours)
         except Exception:
             app_segments = []
         if app_segments:
             try:
                 markup.append(daily_winner_timeline(
-                    summary, app_intervals, site_intervals, start))
+                    summary, app_intervals, site_intervals, start, site_hours))
             except Exception:
                 pass
 
@@ -58,9 +58,15 @@ def render(summary, timeline_rows, site_rows, start, end, readiness=(), site_hou
             for seg_start, seg_end, _, label, subs in app_segments:
                 if subs:
                     # Browser: the websites are the story, not the browser.
-                    part = (f"{_hhmm(seg_start)}-{_hhmm(seg_end)} " + "、".join(
-                        f"{site} {_hhmm(sub_start)}-{_hhmm(sub_end)}"
-                        for sub_start, sub_end, _, site in subs))
+                    named = [(site, sub_start, sub_end)
+                             for sub_start, sub_end, _, site in subs
+                             if sub_end - sub_start >= 120]
+                    if named:
+                        part = (f"{_hhmm(seg_start)}-{_hhmm(seg_end)} " + "、".join(
+                            f"{site} {_hhmm(sub_start)}-{_hhmm(sub_end)}"
+                            for site, sub_start, sub_end in named))
+                    else:
+                        part = f"{_hhmm(seg_start)}-{_hhmm(seg_end)} {label}"
                 else:
                     part = f"{_hhmm(seg_start)}-{_hhmm(seg_end)} {label}"
                 parts.append(part)
@@ -117,7 +123,8 @@ def append_sections(message, summary, timeline_rows, site_rows, start, end,
     if html_size(body + extra_html) > 80000:
         # Keep website charts when a long site list exceeds the HTML budget.
         # The timeline stays first: it is the opening section of the mail.
-        extra_html = ((daily_winner_timeline(summary, app_intervals, site_intervals, start)
+        extra_html = ((daily_winner_timeline(summary, app_intervals, site_intervals, start,
+                                            site_hours)
                        if start == end else "") +
                       (application_gantt_chart(summary, app_intervals, start,
                                                overlap_by_app=summary.get("_app_overlap_seconds"),

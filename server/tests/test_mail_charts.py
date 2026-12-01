@@ -384,5 +384,75 @@ class MailChartTests(unittest.TestCase):
         self.assertEqual(len(summary["daily_apps"]), 2)
 
 
+class BrowserTimelineLabelTests(unittest.TestCase):
+    """A browser stretch on the daily timeline is split into its website
+    stretches, each named by the site visited (Chinese display name when
+    known, else the domain). When the day has no website intervals, the
+    hourly website totals split it by hour instead, each hour-chunk named
+    by its dominant website. The browser name itself never labels a
+    website stretch."""
+
+    def setUp(self):
+        self.day = date(2026, 12, 1)
+        self.summary = {"total_seconds": 7200, "app_count": 1, "apps": [
+            {"app_name": "chrome.exe", "display_name": "Chrome 浏览器",
+             "seconds": 7200, "launches": 1}]}
+        # One 2-hour Chrome stretch, 10:00-12:00.
+        self.app_intervals = [{"day": "2026-12-01", "app_name": "chrome.exe",
+                               "start_second": 36000, "end_second": 43200}]
+
+    def test_interval_subs_split_browser_and_keep_browser_label(self):
+        site_intervals = [
+            {"day": "2026-12-01", "host": "bilibili.com",
+             "start_second": 36000, "end_second": 39600},
+            {"day": "2026-12-01", "host": "x.com",
+             "start_second": 39600, "end_second": 41400},
+            {"day": "2026-12-01", "host": "example.org",
+             "start_second": 41400, "end_second": 43200},
+        ]
+        segments, _, _ = charts.timeline_segments(
+            self.summary, self.app_intervals, site_intervals, self.day)
+        self.assertEqual(len(segments), 1)
+        # Segment label stays the browser; the websites live in the subs,
+        # each carrying the -c suffix that marks it as a browser site.
+        self.assertEqual(segments[0][3], "Chrome 浏览器")
+        subs = segments[0][4]
+        self.assertEqual([(s[2], s[3]) for s in subs],
+                         [("bilibili.com", "哔哩哔哩-c"), ("x.com", "X-c"),
+                          ("example.org", "example.org-c")])
+
+    def test_no_intervals_falls_back_to_hourly_subs(self):
+        # No website intervals at all; hourly totals say YouTube owned
+        # 10:00 and X owned 11:00 -> two hour-aligned subs.
+        site_hours = [
+            {"day": "2026-12-01", "hour": 10, "host": "youtube.com", "seconds": 3600},
+            {"day": "2026-12-01", "hour": 11, "host": "x.com", "seconds": 1800},
+        ]
+        segments, _, _ = charts.timeline_segments(
+            self.summary, self.app_intervals, [], self.day, site_hours)
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0][3], "Chrome 浏览器")
+        subs = segments[0][4]
+        self.assertEqual([(s[0], s[1], s[2], s[3]) for s in subs],
+                         [(36000, 39600, "youtube.com", "YouTube-c"),
+                          (39600, 43200, "x.com", "X-c")])
+
+    def test_no_website_data_leaves_browser_unsplit(self):
+        segments, _, _ = charts.timeline_segments(
+            self.summary, self.app_intervals, [], self.day)
+        self.assertEqual(segments[0][3], "Chrome 浏览器")
+        self.assertEqual(segments[0][4], [])
+
+    def test_daily_timeline_renders_with_website_subs(self):
+        site_hours = [
+            {"day": "2026-12-01", "hour": 10, "host": "bilibili.com", "seconds": 3600},
+            {"day": "2026-12-01", "hour": 11, "host": "bilibili.com", "seconds": 3600},
+        ]
+        html = charts.daily_winner_timeline(
+            self.summary, self.app_intervals, [], self.day, site_hours)
+        self.assertIn("data:image/png;base64,", html)
+        self.assertIn("今日时间线", html)
+
+
 if __name__ == "__main__":
     unittest.main()

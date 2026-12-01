@@ -353,6 +353,11 @@ BROWSER_APPS = frozenset({
     "qqbrowser.exe", "sogouexplorer.exe", "2345explorer.exe", "liebao.exe",
 })
 
+# Suffix on a website's timeline label, marking it as a site visited in
+# the browser on the computer (as opposed to the same name's native app,
+# e.g. 抖音 the app vs 抖音-c the website).
+BROWSER_SITE_SUFFIX = "-c"
+
 
 # Spans of one app separated by a brief gap still belong to a single
 # stretch: the foreground flickers to another app for a few seconds, or a
@@ -423,7 +428,43 @@ def _spans_by_key(rows, day, key):
     return {name: _merged_spans(spans) for name, spans in by_key.items()}
 
 
-def timeline_segments(summary, app_intervals, site_intervals, day):
+def _hourly_site_subs(start, end, site_hours, day, site_names):
+    """Hour-aligned website sub-segments for a browser stretch with no
+    website intervals. Each hour-chunk overlapping [start, end) is named
+    by the website with the most seconds in that hour; adjacent chunks
+    with the same host merge. Returns [(start, end, host, site name)].
+    """
+    per_hour = {}
+    for row in site_hours or []:
+        if str(row.get("day", day)) != str(day):
+            continue
+        try:
+            hour = int(row["hour"])
+            seconds = float(row["seconds"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        host = str(row.get("host") or "")
+        if not host or seconds <= 0 or not 0 <= hour < 24:
+            continue
+        if max(start, hour * 3600) < min(end, (hour + 1) * 3600):
+            per_hour.setdefault(hour, defaultdict(float))[host] += seconds
+    subs = []
+    for hour in sorted(per_hour):
+        totals = per_hour[hour]
+        if not totals:
+            continue
+        host = max(totals.items(), key=lambda item: (item[1], item[0]))[0]
+        sub_start = max(start, hour * 3600)
+        sub_end = min(end, (hour + 1) * 3600)
+        if subs and subs[-1][2] == host and subs[-1][1] == sub_start:
+            subs[-1] = (subs[-1][0], sub_end, host, subs[-1][3])
+        else:
+            subs.append((sub_start, sub_end, host,
+                         site_names.get(host, host) + BROWSER_SITE_SUFFIX))
+    return subs
+
+
+def timeline_segments(summary, app_intervals, site_intervals, day, site_hours=()):
     """(app_segments, first_second, last_second) for the daily timeline.
 
     One fused timeline: segments follow the real spans, not fixed hourly
@@ -432,7 +473,9 @@ def timeline_segments(summary, app_intervals, site_intervals, day):
     that stretch of the day, with the label as the plain Chinese display
     name, e.g. '抖音'. When the winning app is a browser, site_subs splits
     the segment by the site visited in each stretch: (start, end, host,
-    site name). Empty when the day has no app intervals.
+    site name). When the day has no website intervals for that stretch,
+    the hourly website totals split it by hour instead, each hour-chunk
+    named by its dominant website. Empty when the day has no app intervals.
     """
     app_spans = _spans_by_key(app_intervals, day, "app_name")
     if not app_spans:
@@ -446,16 +489,24 @@ def timeline_segments(summary, app_intervals, site_intervals, day):
     names = {app["app_name"]: display_name_for(app["app_name"], app.get("display_name"))
              for app in summary.get("apps") or []}
     site_spans = _spans_by_key(site_intervals, day, "host")
-    site_names = names_for_hosts(list(site_spans))
+    # One name map for interval and hourly hosts, so the same host always
+    # gets the same display name.
+    site_names = names_for_hosts(
+        list(site_spans) +
+        [str(r.get("host")) for r in site_hours or [] if r.get("host")])
     app_segments = []
     for start, end, key in _sweep_segments(app_spans, first, last):
         if key is None:
             continue  # Gap: nothing running, not shown.
         subs = []
-        if key.lower() in BROWSER_APPS and site_spans:
-            subs = [(sub_start, sub_end, host, site_names.get(host, host))
-                    for sub_start, sub_end, host in
-                    _sweep_segments(site_spans, start, end) if host is not None]
+        if key.lower() in BROWSER_APPS:
+            if site_spans:
+                subs = [(sub_start, sub_end, host,
+                         site_names.get(host, host) + BROWSER_SITE_SUFFIX)
+                        for sub_start, sub_end, host in
+                        _sweep_segments(site_spans, start, end) if host is not None]
+            if not subs:
+                subs = _hourly_site_subs(start, end, site_hours, day, site_names)
         app_segments.append((start, end, key, names.get(key, key), subs))
     return app_segments, first, last
 
@@ -516,18 +567,18 @@ def _assign_label_rows(items, font):
     return out
 
 
-def daily_winner_timeline(summary, app_intervals, site_intervals, day):
+def daily_winner_timeline(summary, app_intervals, site_intervals, day, site_hours=()):
     """One horizontal timeline for the top of the daily mail.
 
     Segments follow the real usage spans across the day's data range.
     Each app is named by its plain display name, staggered across four
-    label rows so many more names fit; browser segments show the website
-    visited instead of the browser name, written inside the site block
-    when it fits, otherwise on a label row. '' when the day has no app
-    intervals.
+    label rows so many more names fit; browser segments are split into
+    their website stretches, each named by the site visited (at least
+    2 minutes to earn a name), written inside the site block when it
+    fits, otherwise on a label row. '' when the day has no app intervals.
     """
     app_segments, first, last = timeline_segments(
-        summary, app_intervals, site_intervals, day)
+        summary, app_intervals, site_intervals, day, site_hours)
     if not app_segments or last <= first:
         return ""
     label_font = cjk_font(14) or ImageFont.load_default(size=14)
@@ -557,15 +608,16 @@ def daily_winner_timeline(summary, app_intervals, site_intervals, day):
         for sub_start, _, _, _ in subs:
             draw.line((round(x(sub_start)), 66, round(x(sub_start)), 102),
                       fill="#ffffff", width=2)
-    # Only stretches longer than 5 minutes get a name (app, or website for
-    # a browser stretch); shorter ones show just the block.
+    # Only stretches longer than 5 minutes get a name, except a browser's
+    # website stretches, which earn one at 2 minutes; shorter ones show
+    # just the block.
     items = []
     for index, (start, end, _, label, subs) in enumerate(app_segments):
         center = (x(start) + x(end)) / 2
         if subs:
             # Browser: show the websites, not the browser name.
             for sub_start, sub_end, _, site_label in subs:
-                if sub_end - sub_start <= 300:
+                if sub_end - sub_start < 120:
                     continue
                 block_left, block_right = x(sub_start), x(sub_end)
                 # Prefer the name inside its own block (the palette is

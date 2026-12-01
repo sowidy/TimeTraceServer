@@ -686,12 +686,14 @@ class TestWinnerTimeline(unittest.TestCase):
         # chrome only takes 10:30-10:50. A per-device sum would have split
         # the weixin run at the switch and told the wrong story.
         # Labels are plain display names: no P/C/M marker on the timeline.
+        # Website stretches carry the -c suffix, marking them as sites
+        # visited in the browser rather than the same name's native app.
         self.assertEqual((first, last), (32400, 82800))
         self.assertEqual(app_segments, [
             (32400, 37800, "weixin.exe", "微信", []),
             (37800, 39000, "chrome.exe", "Chrome 浏览器",
-             [(37800, 38400, "douyin.com", "抖音"),
-              (38400, 39000, "chatgpt.com", "ChatGPT")]),
+             [(37800, 38400, "douyin.com", "抖音-c"),
+              (38400, 39000, "chatgpt.com", "ChatGPT-c")]),
             (75600, 82800, "douyin.exe", "抖音", []),
         ])
         html_body = daily_winner_timeline(
