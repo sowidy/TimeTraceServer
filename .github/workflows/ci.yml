@@ -1,0 +1,70 @@
+# TimeTraceServer CI — runs on Linux (ubuntu-latest).
+#
+# Layout of this repo (server only):
+#   server/            FastAPI service (import root for absolute imports)
+#   server/tests/      mail chart / timeline tests, run from inside server/
+#   tests/             server unit tests, run from the repo root
+#   .github/workflows/ci.yml   (this file)
+#
+# TIMEZONE: the tests assume the machine's local time is Beijing (UTC+8).
+# Several tests build naive datetimes and round-trip them through
+# .timestamp(), which is only correct when local time is Beijing — on a
+# UTC runner they fail with exactly 8-hour offsets. The job therefore
+# sets TZ=Asia/Shanghai below. That is an environment fix, not a weaker
+# suite: the same tests pass on a Beijing-time machine.
+
+name: Server CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # Tests assume Beijing local time (see the note at the top).
+      TZ: Asia/Shanghai
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install server dependencies
+        run: pip install -r server/requirements.txt
+
+      - name: Byte-compile server and tests
+        run: python -m compileall -q server tests
+
+      - name: Run server unit tests
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: Run server mail tests
+        working-directory: server
+        run: python -m unittest discover -s tests -v
+
+      - name: Lint with ruff
+        run: |
+          pip install ruff
+          ruff check server tests
+
+      # Repo rule (see README.md): server/ is its own import tree and uses
+      # absolute imports only ("from db ..."), never relative ones
+      # ("from . ..."). A wrong relative import does not raise — it silently
+      # resolves to the wrong module or fails only at runtime — so CI
+      # enforces it.
+      - name: Forbid relative imports in server/
+        run: |
+          if grep -rnE '^[[:space:]]*(from \.|import \.)' server/ --include='*.py'; then
+            echo "::error::Relative imports found in server/ — use absolute imports (see README.md)."
+            exit 1
+          fi
