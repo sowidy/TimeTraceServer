@@ -39,6 +39,12 @@ jobs:
         with:
           python-version: "3.13"
 
+      # Mail chart tests need a CJK font: cjk_font() must find one, and
+      # label measurement uses the real font (load_default has no CJK
+      # glyphs and under-measures by half). ubuntu-latest ships none.
+      - name: Install CJK font for chart tests
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+
       - name: Install server dependencies
         run: pip install -r server/requirements.txt
 
