@@ -76,7 +76,7 @@ class SiteDay(StrictModel):
     day: date
     sites: list[SiteUsage] = Field(max_length=1000)
     hourly: list[SiteHour] | None = Field(default=None, max_length=1000)
-    intervals: list[SiteInterval] | None = Field(default=None, max_length=3000)
+    intervals: list[SiteInterval] | None = Field(default=None, max_length=10000)
     complete: bool = False
 
     @model_validator(mode="after")
